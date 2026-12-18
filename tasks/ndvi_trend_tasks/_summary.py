@@ -48,8 +48,9 @@ def summarize_one(
 ) -> dict:
     """One summary row from a region's series and its fitted predictions.
 
-    Change per year is the end-point difference of the fitted line, divided by the years between the first and
-    last time. It comes from the predictions (NDVI units), not from the model's coefficients.
+    Change per year is the least-squares slope of the fitted values against time, in NDVI units per year. For a
+    straight line this is its slope. For a GAM or GAMM it describes the whole period, so a steep bend at the very
+    end of the curve does not dominate it. Change is the plain difference between the fitted end and start values.
     """
     pred = predictions.dropna(subset=["predicted"]).sort_values("time")
     row: dict = {
@@ -63,6 +64,10 @@ def summarize_one(
     first, last = pred.iloc[0], pred.iloc[-1]
     years = (pd.Timestamp(last["time"]) - pd.Timestamp(first["time"])).days / 365.25
     change = float(last["predicted"] - first["predicted"])
+    slope = np.nan
+    if years > 0:
+        t_years = (pd.to_datetime(pred["time"]) - pd.Timestamp(first["time"])).dt.days.to_numpy(dtype=float) / 365.25
+        slope = float(np.polyfit(t_years, pred["predicted"].to_numpy(dtype=float), 1)[0])
     observed = pred["y"].to_numpy(dtype=float) if "y" in pred.columns else None
     r_squared = np.nan
     if observed is not None and len(observed) > 1:
@@ -78,7 +83,7 @@ def summarize_one(
         "fitted_end_lower": float(last["ci_lower"]) if "ci_lower" in pred else np.nan,
         "fitted_end_upper": float(last["ci_upper"]) if "ci_upper" in pred else np.nan,
         "change": change,
-        "change_per_year": change / years if years > 0 else np.nan,
+        "change_per_year": slope,
         "r_squared": r_squared,
     }
 

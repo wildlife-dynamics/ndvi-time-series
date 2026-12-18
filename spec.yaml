@@ -1,4 +1,4 @@
-id: ndvi-time-series
+id: ndvi_time_series
 
 metadata:
   name: NDVI Time Series Workflow

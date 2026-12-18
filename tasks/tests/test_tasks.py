@@ -126,7 +126,7 @@ def _predictions(slope_per_year=0.02, years=10):
     )
 
 
-def test_change_per_year_is_end_point_difference_in_ndvi_units():
+def test_change_per_year_is_the_fitted_slope_in_ndvi_units():
     pred = _predictions(0.02, 10)
     series = pd.DataFrame({"name": ["A"] * 120, "value": [0.5] * 120})
     row = summarize_one("A", series, pred, "gam", "month")
@@ -135,6 +135,16 @@ def test_change_per_year_is_end_point_difference_in_ndvi_units():
     assert row["observations"] == 120
     assert row["period_start"] == "2015-01-01"
     assert row["fitted_end_lower"] < row["fitted_end"] < row["fitted_end_upper"]
+
+
+def test_end_bend_does_not_dominate_change_per_year():
+    times = pd.date_range("2020-01-01", periods=84, freq="MS")
+    predicted = np.zeros(84)
+    predicted[-3:] = [-0.1, -0.2, -0.3]  # steep drop in the last months only
+    pred = pd.DataFrame({"time": times, "predicted": predicted, "y": predicted, "ci_lower": predicted, "ci_upper": predicted})
+    row = summarize_one("A", pd.DataFrame({"value": predicted}), pred, "gam", "month")
+    end_point_per_year = row["change"] / ((times[-1] - times[0]).days / 365.25)
+    assert abs(row["change_per_year"]) < abs(end_point_per_year) / 5
 
 
 def test_flat_fit_gives_zero_change():
