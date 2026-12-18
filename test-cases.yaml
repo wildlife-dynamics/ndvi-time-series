@@ -1,0 +1,83 @@
+linear-month:
+  name: Linear, monthly
+  description: >-
+    Mocked IO. The Earth Engine series is a fixture (dev/fixtures/series/series.parquet): one region, a 16-day NDVI
+    series from 2003 to 2024 with a seasonal cycle and a rise of 0.004 a year. A linear fit to the monthly means
+    should rise by about 0.004 a year. GAM and GAMM are left out here because the Bayesian sampler is slow in CI;
+    try them in a local run.
+  mock_io: true
+  mock_io_overrides:
+    ndvi_trend_tasks.get_ndvi_series: dev/fixtures/series/series.parquet
+    ndvi_trend_tasks.create_ndvi_trend_tile: dev/fixtures/tile/tile.json
+    ndvi_trend_tasks.export_ndvi_trend_geotiff: dev/fixtures/geotiff/geotiff.json
+  params:
+    workflow_details:
+      name: "NDVI Time Series"
+      description: "Long-term NDVI trend."
+    gee_client:
+      data_source:
+        name: "ecoscope_poc"
+    er_client_name:
+      data_source:
+        name: "mep_dev"
+    time_range:
+      since: "2003-01-01T00:00:00Z"
+      until: "2024-12-31T23:59:59Z"
+    trend_settings:
+      ndvi_method: "MODIS MYD13A1 16-Day Composite"
+      mask_water: false
+      aggregation: "month"
+      remove_seasonal_cycle: false
+    trend_model:
+      model:
+        model: "linear"
+        intercept_settings:
+          add_intercept: true
+    groupers:
+      groupers:
+        - index_name: "name"
+    roi:
+      spatial_features_group_name: "SpatialGrouperTest"
+    base_maps:
+      base_maps:
+        - url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}"
+
+linear-year-deseasoned:
+  name: Linear, yearly, seasonal cycle removed
+  description: Same fixture, averaged per year after the same-month mean is subtracted.
+  mock_io: true
+  mock_io_overrides:
+    ndvi_trend_tasks.get_ndvi_series: dev/fixtures/series/series.parquet
+    ndvi_trend_tasks.create_ndvi_trend_tile: dev/fixtures/tile/tile.json
+    ndvi_trend_tasks.export_ndvi_trend_geotiff: dev/fixtures/geotiff/geotiff.json
+  params:
+    workflow_details:
+      name: "NDVI Time Series"
+      description: "Long-term NDVI trend."
+    gee_client:
+      data_source:
+        name: "ecoscope_poc"
+    er_client_name:
+      data_source:
+        name: "mep_dev"
+    time_range:
+      since: "2003-01-01T00:00:00Z"
+      until: "2024-12-31T23:59:59Z"
+    trend_settings:
+      ndvi_method: "MODIS MCD43A4 Daily NBAR"
+      mask_water: true
+      aggregation: "year"
+      remove_seasonal_cycle: true
+    trend_model:
+      model:
+        model: "linear"
+        intercept_settings:
+          add_intercept: true
+    groupers:
+      groupers:
+        - index_name: "name"
+    roi:
+      spatial_features_group_name: "SpatialGrouperTest"
+    base_maps:
+      base_maps:
+        - url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}"

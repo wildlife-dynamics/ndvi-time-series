@@ -1,0 +1,31 @@
+context:
+  name: ndvi-trend-tasks
+  version: ${{ env.get("HATCH_VCS_VERSION") }}
+
+package:
+  name: ${{ name }}
+  version: ${{ version }}
+
+source:
+  path: ../../../tasks  # the tasks package (tasks/pyproject.toml)
+
+build:
+  noarch: python
+  script: SETUPTOOLS_SCM_PRETEND_VERSION=${{ version }} python -m pip install . -vv --no-deps
+  number: 0
+
+requirements:
+  host:
+    - python
+    - hatchling
+    - hatch-vcs
+    - pip
+  run:
+    - python
+
+about:
+  license: BSD-3-Clause
+
+extra:
+  recipe-maintainers:
+    - Rodneyomukuti
