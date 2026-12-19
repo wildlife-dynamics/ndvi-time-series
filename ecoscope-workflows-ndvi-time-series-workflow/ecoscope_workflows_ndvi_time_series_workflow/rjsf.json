@@ -1,0 +1,932 @@
+{
+  "properties": {
+    "workflow_details": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Workflow Name",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Workflow Description",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object",
+      "description": "Add information that will help to differentiate this workflow from another.",
+      "title": "Set Workflow Details"
+    },
+    "gee_client": {
+      "additionalProperties": false,
+      "properties": {
+        "data_source": {
+          "$ref": "#/$defs/GoogleEarthEngineConnection",
+          "description": "Select one of your configured data sources.",
+          "title": ""
+        }
+      },
+      "required": [
+        "data_source"
+      ],
+      "type": "object",
+      "title": "Select Google Earth Engine Data Source"
+    },
+    "er_client_name": {
+      "additionalProperties": false,
+      "properties": {
+        "data_source": {
+          "$ref": "#/$defs/EarthRangerConnection",
+          "description": "Select one of your configured data sources.",
+          "title": ""
+        }
+      },
+      "required": [
+        "data_source"
+      ],
+      "type": "object",
+      "title": "Select EarthRanger Data Source"
+    },
+    "time_range": {
+      "additionalProperties": false,
+      "properties": {
+        "since": {
+          "description": "The start time",
+          "format": "date-time",
+          "title": "Since",
+          "type": "string",
+          "default": "2003-01-01T00:00:00.000Z"
+        },
+        "until": {
+          "description": "The end time",
+          "format": "date-time",
+          "title": "Until",
+          "type": "string"
+        },
+        "timezone": {
+          "$ref": "#/$defs/TimezoneInfo",
+          "default": null,
+          "title": "Timezone"
+        }
+      },
+      "required": [
+        "since",
+        "until"
+      ],
+      "type": "object",
+      "description": "The period to fit the trend over. Use whole calendar years: a trend that starts or ends part-way through a year is tilted by the season. The change map needs at least three complete years. MODIS NDVI starts in 2002 (MYD13A1) and 2000 (MCD43A4).",
+      "title": "Period"
+    },
+    "trend_settings": {
+      "additionalProperties": false,
+      "properties": {
+        "ndvi_method": {
+          "default": "MODIS MYD13A1 16-Day Composite",
+          "description": "MYD13A1: ready-made NDVI in 16-day composites at 500 m. Quality-filtered, one value every 16 days. MCD43A4: NDVI worked out from daily corrected reflectance. More images, but more gaps from cloud.",
+          "enum": [
+            "MODIS MYD13A1 16-Day Composite",
+            "MODIS MCD43A4 Daily NBAR"
+          ],
+          "title": "NDVI Method",
+          "type": "string"
+        },
+        "mask_water": {
+          "default": false,
+          "description": "Leave lakes, rivers and other water out of the series and the map. Turn on when the region includes water.",
+          "title": "Mask Water Bodies",
+          "type": "boolean"
+        },
+        "aggregation": {
+          "default": "month",
+          "description": "Average the series before fitting. 'month' (default) gives one value per calendar month, 'year' one per year, 'none' fits every image. A daily series fitted with GAM is slow.",
+          "enum": [
+            "month",
+            "year",
+            "none"
+          ],
+          "title": "Aggregation",
+          "type": "string"
+        },
+        "remove_seasonal_cycle": {
+          "default": false,
+          "description": "Subtract the average of the same calendar month (across the whole period) from every value before fitting, so the trend is fitted to departures from the usual season. Off by default.",
+          "title": "Remove Seasonal Cycle",
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "description": "Choose the NDVI source, the water mask, how to aggregate the series and whether to remove the seasonal cycle.",
+      "required": [],
+      "title": "NDVI and Series"
+    },
+    "groupers": {
+      "additionalProperties": false,
+      "properties": {
+        "groupers": {
+          "default": [
+            {
+              "index_name": "name"
+            }
+          ],
+          "description": "            Specify how the data should be grouped to create the views for your dashboard.\n            This field is optional; if left blank, all the data will appear in a single view.\n            ",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ValueGrouper"
+              }
+            ],
+            "title": "Group by"
+          },
+          "title": " ",
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "required": [],
+      "title": "Set Groupers"
+    },
+    "roi": {
+      "additionalProperties": false,
+      "properties": {
+        "spatial_features_group_name": {
+          "description": "Name of the spatial features group in EarthRanger whose polygons define the regions of interest.",
+          "title": "Spatial Features Group",
+          "type": "string",
+          "ecoscope:transform": [
+            {
+              "transformer": "EarthRangerEnumResolver",
+              "transformer_kws": {
+                "type": "spatial_feature_group",
+                "depends_on": "properties.er_client_name.properties.data_source.properties.name"
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "spatial_features_group_name"
+      ],
+      "type": "object",
+      "title": "Load Region of Interest"
+    },
+    "Trend Model": {
+      "type": "object",
+      "description": "Choose the model fitted through the NDVI series.",
+      "ecoscope:task_group": true,
+      "properties": {
+        "trend_model": {
+          "additionalProperties": false,
+          "properties": {
+            "model": {
+              "default": {
+                "model": "gam",
+                "family_settings": {
+                  "family": "gaussian"
+                },
+                "spline_settings": {
+                  "degree_of_freedom": 10
+                },
+                "mcmc_settings": {
+                  "chains": 2,
+                  "draws": 500,
+                  "inference_method": "mcmc",
+                  "random_seed": null,
+                  "tune": null
+                }
+              },
+              "discriminator": {
+                "mapping": {
+                  "gam": "#/$defs/GamTrendModel",
+                  "gamm": "#/$defs/GammTrendModel",
+                  "linear": "#/$defs/LinearTrendModel"
+                },
+                "propertyName": "model"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LinearTrendModel"
+                },
+                {
+                  "$ref": "#/$defs/GamTrendModel"
+                },
+                {
+                  "$ref": "#/$defs/GammTrendModel"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          "type": "object",
+          "required": [],
+          "title": ""
+        }
+      }
+    },
+    "persist_trend_data": {
+      "additionalProperties": false,
+      "properties": {
+        "filetypes": {
+          "default": [
+            "csv"
+          ],
+          "description": "The output format",
+          "items": {
+            "enum": [
+              "csv",
+              "parquet"
+            ],
+            "type": "string"
+          },
+          "title": "Filetypes",
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [],
+      "type": "object",
+      "title": "Persist Trend Predictions"
+    },
+    "NDVI Change Map": {
+      "type": "object",
+      "description": "Configure the NDVI change map base layers and overlay settings. The map uses the complete calendar years inside the period.",
+      "ecoscope:task_group": true,
+      "properties": {
+        "ndvi_trend_tile": {
+          "additionalProperties": false,
+          "properties": {
+            "opacity": {
+              "default": 0.7,
+              "description": "Opacity of the layer (0.0 to 1.0).",
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "title": "Opacity",
+              "type": "number"
+            }
+          },
+          "required": [],
+          "type": "object",
+          "title": ""
+        },
+        "base_maps": {
+          "additionalProperties": false,
+          "properties": {
+            "base_maps": {
+              "default": [
+                {
+                  "url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+                  "opacity": 1,
+                  "max_zoom": 20
+                }
+              ],
+              "description": "Select tile layers to use as base layers in map outputs. The first layer in the list will be the bottommost layer displayed.",
+              "ecoscope:advanced": true,
+              "items": {
+                "anyOf": [
+                  {
+                    "description": "A tiled raster layer loaded on-demand from a URL template (e.g., base maps).",
+                    "properties": {
+                      "url": {
+                        "default": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+                        "title": "Preset Layer URL",
+                        "type": "string",
+                        "const": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+                        "enum": [
+                          "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+                        ]
+                      },
+                      "opacity": {
+                        "default": 1,
+                        "description": "Set layer transparency from 1 (fully visible) to 0 (hidden).",
+                        "ecoscope:advanced": true,
+                        "maximum": 1,
+                        "minimum": 0,
+                        "title": "Layer Opacity",
+                        "type": "number"
+                      }
+                    },
+                    "title": "Open Street Map",
+                    "type": "object"
+                  },
+                  {
+                    "description": "A tiled raster layer loaded on-demand from a URL template (e.g., base maps).",
+                    "properties": {
+                      "url": {
+                        "default": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+                        "title": "Preset Layer URL",
+                        "type": "string",
+                        "const": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+                        "enum": [
+                          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
+                        ]
+                      },
+                      "opacity": {
+                        "default": 1,
+                        "description": "Set layer transparency from 1 (fully visible) to 0 (hidden).",
+                        "ecoscope:advanced": true,
+                        "maximum": 1,
+                        "minimum": 0,
+                        "title": "Layer Opacity",
+                        "type": "number"
+                      }
+                    },
+                    "title": "Roadmap",
+                    "type": "object"
+                  },
+                  {
+                    "description": "A tiled raster layer loaded on-demand from a URL template (e.g., base maps).",
+                    "properties": {
+                      "url": {
+                        "default": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+                        "title": "Preset Layer URL",
+                        "type": "string",
+                        "const": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+                        "enum": [
+                          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+                        ]
+                      },
+                      "opacity": {
+                        "default": 1,
+                        "description": "Set layer transparency from 1 (fully visible) to 0 (hidden).",
+                        "ecoscope:advanced": true,
+                        "maximum": 1,
+                        "minimum": 0,
+                        "title": "Layer Opacity",
+                        "type": "number"
+                      }
+                    },
+                    "title": "Satellite",
+                    "type": "object"
+                  },
+                  {
+                    "description": "A tiled raster layer loaded on-demand from a URL template (e.g., base maps).",
+                    "properties": {
+                      "url": {
+                        "default": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+                        "title": "Preset Layer URL",
+                        "type": "string",
+                        "const": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+                        "enum": [
+                          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}"
+                        ]
+                      },
+                      "opacity": {
+                        "default": 1,
+                        "description": "Set layer transparency from 1 (fully visible) to 0 (hidden).",
+                        "ecoscope:advanced": true,
+                        "maximum": 1,
+                        "minimum": 0,
+                        "title": "Layer Opacity",
+                        "type": "number"
+                      }
+                    },
+                    "title": "Terrain",
+                    "type": "object"
+                  },
+                  {
+                    "description": "A tiled raster layer loaded on-demand from a URL template (e.g., base maps).",
+                    "properties": {
+                      "url": {
+                        "default": "https://server.arcgisonline.com/arcgis/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}",
+                        "title": "Preset Layer URL",
+                        "type": "string",
+                        "const": "https://server.arcgisonline.com/arcgis/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}",
+                        "enum": [
+                          "https://server.arcgisonline.com/arcgis/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}"
+                        ]
+                      },
+                      "opacity": {
+                        "default": 1,
+                        "description": "Set layer transparency from 1 (fully visible) to 0 (hidden).",
+                        "ecoscope:advanced": true,
+                        "maximum": 1,
+                        "minimum": 0,
+                        "title": "Layer Opacity",
+                        "type": "number"
+                      }
+                    },
+                    "title": "USGS Hillshade",
+                    "type": "object"
+                  },
+                  {
+                    "description": "A tiled raster layer loaded on-demand from a URL template (e.g., base maps).",
+                    "properties": {
+                      "url": {
+                        "default": "https://example.tiles.com/{z}/{x}/{y}.png",
+                        "description": "The URL of a publicly accessible tiled raster service.",
+                        "pattern": "https?:\\/\\/(www\\.)?[-a-zA-Z0-9@:%._\\+~#=]{1,256}\\.[a-zA-Z0-9()]{1,6}([-a-zA-Z0-9()@:%_\\+.~#?&//=\\{\\}]*)",
+                        "title": "Custom Layer URL",
+                        "type": "string"
+                      },
+                      "opacity": {
+                        "default": 1,
+                        "description": "Set layer transparency from 1 (fully visible) to 0 (hidden).",
+                        "ecoscope:advanced": true,
+                        "maximum": 1,
+                        "minimum": 0,
+                        "title": "Custom Layer Opacity",
+                        "type": "number"
+                      },
+                      "max_zoom": {
+                        "default": 20,
+                        "description": "Set the maximum zoom level to fetch tiles for.",
+                        "title": "Custom Layer Max Zoom",
+                        "type": "integer"
+                      },
+                      "min_zoom": {
+                        "default": 0,
+                        "description": "Set the minimum zoom level to fetch tiles for.",
+                        "title": "Custom Layer Min Zoom",
+                        "type": "integer"
+                      }
+                    },
+                    "title": "Custom Layer (Advanced)",
+                    "type": "object"
+                  }
+                ],
+                "title": "Base Layer"
+              },
+              "title": "Map Base Layers",
+              "type": "array"
+            }
+          },
+          "type": "object",
+          "required": [],
+          "title": ""
+        }
+      }
+    }
+  },
+  "$defs": {
+    "GoogleEarthEngineConnection": {
+      "properties": {
+        "name": {
+          "title": "Data Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "GoogleEarthEngineConnection",
+      "type": "object"
+    },
+    "EarthRangerConnection": {
+      "properties": {
+        "name": {
+          "title": "Data Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "EarthRangerConnection",
+      "type": "object"
+    },
+    "TimezoneInfo": {
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "tzCode": {
+          "title": "Tzcode",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "utc": {
+          "title": "Utc",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "tzCode",
+        "name",
+        "utc"
+      ],
+      "title": "TimezoneInfo",
+      "type": "object"
+    },
+    "SpatialGrouper": {
+      "properties": {
+        "spatial_index_name": {
+          "title": "Spatial Regions",
+          "type": "string"
+        }
+      },
+      "required": [
+        "spatial_index_name"
+      ],
+      "title": "Spatial",
+      "type": "object"
+    },
+    "TemporalGrouper": {
+      "properties": {
+        "temporal_index": {
+          "oneOf": [
+            {
+              "const": "%Y",
+              "title": "Year (example: 2024)"
+            },
+            {
+              "const": "%B",
+              "title": "Month (example: September)"
+            },
+            {
+              "const": "%Y-%m",
+              "title": "Year and Month (example: 2023-01)"
+            },
+            {
+              "const": "%j",
+              "title": "Day of the year as a number (example: 365)"
+            },
+            {
+              "const": "%d",
+              "title": "Day of the month as a number (example: 31)"
+            },
+            {
+              "const": "%A",
+              "title": "Day of the week (example: Sunday)"
+            },
+            {
+              "const": "%H",
+              "title": "Hour (24-hour clock) as number (example: 22)"
+            },
+            {
+              "const": "%Y-%m-%d",
+              "title": "Date (example: 2025-01-31)"
+            }
+          ],
+          "title": "Time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "temporal_index"
+      ],
+      "title": "Time",
+      "type": "object"
+    },
+    "ValueGrouper": {
+      "properties": {
+        "index_name": {
+          "title": "Category",
+          "type": "string",
+          "oneOf": [
+            {
+              "const": "name",
+              "title": "Region of Interest"
+            }
+          ]
+        }
+      },
+      "required": [
+        "index_name"
+      ],
+      "title": "Category",
+      "type": "object"
+    },
+    "AddInterceptSettings": {
+      "properties": {
+        "add_intercept": {
+          "default": true,
+          "description": "Whether to fit a y-intercept term. Disable to force the line through the origin.",
+          "ecoscope:advanced": true,
+          "title": "Add Intercept",
+          "type": "boolean"
+        }
+      },
+      "title": "AddInterceptSettings",
+      "type": "object"
+    },
+    "GamTrendModel": {
+      "description": "Bayesian generalized additive model via B-splines, fit with PyMC\n(through Bambi). Smooths the trend rather than fitting a straight line;\nthe recommended default for most trend charts. Like GammTrendModel but\nwith no per-site random effect - fits and predicts independently per\nsite rather than pooling across sites (see GammTrendModel's docstring\nfor when that pooling applies).",
+      "properties": {
+        "model": {
+          "const": "gam",
+          "default": "gam",
+          "title": "Model",
+          "type": "string"
+        },
+        "family_settings": {
+          "$ref": "#/$defs/GammFamilySettings",
+          "default": {
+            "family": "gaussian"
+          },
+          "ecoscope:advanced": true,
+          "title": "Distribution Family"
+        },
+        "spline_settings": {
+          "$ref": "#/$defs/GammSplineSettings",
+          "default": {
+            "degree_of_freedom": 10
+          },
+          "ecoscope:advanced": true,
+          "title": "Spline Shape"
+        },
+        "mcmc_settings": {
+          "$ref": "#/$defs/GammMcmcSettings",
+          "default": {
+            "inference_method": "mcmc",
+            "draws": 500,
+            "tune": null,
+            "chains": 2,
+            "random_seed": null
+          },
+          "ecoscope:advanced": true,
+          "title": "MCMC Sampling"
+        }
+      },
+      "title": "Generalized Additive Model (GAM)",
+      "type": "object"
+    },
+    "GammFamilySettings": {
+      "properties": {
+        "family": {
+          "default": "gaussian",
+          "description": "Distribution assumed for the response variable.",
+          "ecoscope:advanced": true,
+          "oneOf": [
+            {
+              "const": "gaussian",
+              "title": "Gaussian"
+            },
+            {
+              "const": "poisson",
+              "title": "Poisson"
+            },
+            {
+              "const": "gamma",
+              "title": "Gamma"
+            },
+            {
+              "const": "bernoulli",
+              "title": "Bernoulli"
+            }
+          ],
+          "title": "Distribution Family",
+          "type": "string"
+        }
+      },
+      "title": "GammFamilySettings",
+      "type": "object"
+    },
+    "GammMcmcSettings": {
+      "properties": {
+        "inference_method": {
+          "default": "mcmc",
+          "description": "MCMC is the reliable default for models with random effects; Laplace is faster when it converges but may fail for some model specifications.",
+          "ecoscope:advanced": true,
+          "oneOf": [
+            {
+              "const": "mcmc",
+              "title": "MCMC"
+            },
+            {
+              "const": "laplace",
+              "title": "Laplace"
+            }
+          ],
+          "title": "Inference Method",
+          "type": "string"
+        },
+        "draws": {
+          "default": 500,
+          "description": "Number of posterior samples to draw per chain.",
+          "ecoscope:advanced": true,
+          "title": "Posterior Draws",
+          "type": "integer"
+        },
+        "tune": {
+          "default": null,
+          "description": "Number of MCMC tuning steps. Leave empty to default to the same value as Posterior Draws.",
+          "ecoscope:advanced": true,
+          "title": "MCMC Tuning Steps",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "chains": {
+          "default": 2,
+          "description": "Number of independent MCMC chains to run.",
+          "ecoscope:advanced": true,
+          "title": "MCMC Chains",
+          "type": "integer"
+        },
+        "random_seed": {
+          "default": null,
+          "description": "Seed for the MCMC sampler. Leave empty for a non-deterministic fit.",
+          "ecoscope:advanced": true,
+          "title": "Random Seed",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "GammMcmcSettings",
+      "type": "object"
+    },
+    "GammSplineSettings": {
+      "properties": {
+        "degree_of_freedom": {
+          "default": 10,
+          "description": "Number of basis functions for the spline. Higher values allow more flexible curves but risk overfitting.",
+          "ecoscope:advanced": true,
+          "title": "Spline Degrees of Freedom",
+          "type": "integer"
+        }
+      },
+      "title": "GammSplineSettings",
+      "type": "object"
+    },
+    "GammTrendModel": {
+      "description": "Bayesian generalized additive mixed model with per-site random\neffects. A workflow fits this once across every site's combined data\n(site_ids derived automatically from a \"name\" column if present - see\nfit_trend_model), then predicts each site's own group-specific curve\nfrom that shared fit (see predict_trend_model's `dataframe` parameter) -\nunlike Linear and GAM, which each fit and predict independently per\nsite. Both this and GAM are Bayesian (fit via PyMC/Bambi), giving\ngenuine credible intervals rather than frequentist confidence intervals,\nat the added cost of MCMC sampling - both fitting and (since a fitted\nestimator can't cross a task boundary) every downstream prediction refit\nthis model from scratch, making it substantially slower than Linear.",
+      "properties": {
+        "model": {
+          "const": "gamm",
+          "default": "gamm",
+          "title": "Model",
+          "type": "string"
+        },
+        "family_settings": {
+          "$ref": "#/$defs/GammFamilySettings",
+          "default": {
+            "family": "gaussian"
+          },
+          "ecoscope:advanced": true,
+          "title": "Distribution Family"
+        },
+        "spline_settings": {
+          "$ref": "#/$defs/GammSplineSettings",
+          "default": {
+            "degree_of_freedom": 10
+          },
+          "ecoscope:advanced": true,
+          "title": "Spline Shape"
+        },
+        "mcmc_settings": {
+          "$ref": "#/$defs/GammMcmcSettings",
+          "default": {
+            "inference_method": "mcmc",
+            "draws": 500,
+            "tune": null,
+            "chains": 2,
+            "random_seed": null
+          },
+          "ecoscope:advanced": true,
+          "title": "MCMC Sampling"
+        }
+      },
+      "title": "Generalized Additive Mixed Model (GAMM)",
+      "type": "object"
+    },
+    "LinearTrendModel": {
+      "description": "Ordinary least squares. No smoothing - a single straight-line trend.",
+      "properties": {
+        "model": {
+          "const": "linear",
+          "default": "linear",
+          "title": "Model",
+          "type": "string"
+        },
+        "intercept_settings": {
+          "$ref": "#/$defs/AddInterceptSettings",
+          "default": {
+            "add_intercept": true
+          },
+          "ecoscope:advanced": true,
+          "title": "Add Intercept"
+        }
+      },
+      "title": "Linear Regression",
+      "type": "object"
+    }
+  },
+  "uiSchema": {
+    "workflow_details": {
+      "ui:order": [
+        "name",
+        "description"
+      ]
+    },
+    "time_range": {
+      "ui:order": [
+        "since",
+        "until",
+        "timezone"
+      ]
+    },
+    "trend_settings": {
+      "ui:order": [
+        "ndvi_method",
+        "mask_water",
+        "aggregation",
+        "remove_seasonal_cycle"
+      ]
+    },
+    "NDVI Change Map": {
+      "ui:order": [
+        "ndvi_trend_tile",
+        "base_maps"
+      ],
+      "base_maps": {
+        "base_maps": {
+          "items": {
+            "ui:options": {
+              "label": false
+            }
+          }
+        }
+      }
+    },
+    "ui:order": [
+      "workflow_details",
+      "gee_client",
+      "er_client_name",
+      "time_range",
+      "trend_settings",
+      "groupers",
+      "roi",
+      "Trend Model",
+      "persist_trend_data",
+      "NDVI Change Map"
+    ],
+    "Trend Model": {
+      "trend_model": {
+        "model": {
+          "oneOf": [
+            {
+              "ui:options": {
+                "label": false
+              },
+              "model": {
+                "ui:widget": "hidden"
+              },
+              "intercept_settings": {
+                "ui:options": {
+                  "label": false
+                }
+              }
+            },
+            {
+              "ui:options": {
+                "label": false
+              },
+              "model": {
+                "ui:widget": "hidden"
+              },
+              "family_settings": {
+                "ui:options": {
+                  "label": false
+                }
+              },
+              "spline_settings": {
+                "ui:options": {
+                  "label": false
+                }
+              },
+              "mcmc_settings": {
+                "ui:options": {
+                  "label": false
+                }
+              }
+            },
+            {
+              "ui:options": {
+                "label": false
+              },
+              "model": {
+                "ui:widget": "hidden"
+              },
+              "family_settings": {
+                "ui:options": {
+                  "label": false
+                }
+              },
+              "spline_settings": {
+                "ui:options": {
+                  "label": false
+                }
+              },
+              "mcmc_settings": {
+                "ui:options": {
+                  "label": false
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

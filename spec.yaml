@@ -1,12 +1,667 @@
-id:  # Unique workflow identifier (kebab-case)
-requirements: # Package dependencies with channels
-  - name: ecoscope-workflows-core
-    version: "0.18.0"
-    channel: https://repo.prefix.dev/ecoscope-workflows/
+id: ndvi_time_series
 
-# List of tasks in execution order
+metadata:
+  name: NDVI Time Series Workflow
+  description: >-
+    Fit a long-term trend through the NDVI of each region of interest, and map where NDVI has been rising or
+    falling. The full MODIS NDVI series is averaged per month or year, optionally with the seasonal cycle
+    removed, and a Linear, GAM or GAMM model is fitted through it. Shown as a trend chart, a summary table and a
+    change map, and exported as a predictions file and a GeoTIFF.
+  maintainers:
+    - name: Rodney Omukuti
+      email: rodney@wildlifedynamics.com
+      role: owner
+  outputs:
+    - name: NDVI Long-term Trend
+      type: plot
+      description: >-
+        Observed NDVI as points and the fitted trend as a line with its interval, for each region of
+        interest.
+      indicators:
+        - name: NDVI
+    - name: NDVI Trend Summary
+      type: table
+      description: >-
+        One row per region: model, period, observations, fitted NDVI at the start and end, change and change
+        per year.
+      indicators:
+        - name: NDVI
+    - name: NDVI Change Map
+      type: map
+      description: >-
+        An interactive map of the NDVI change per year at each pixel, in brown where NDVI fell and green where
+        it rose.
+      indicators:
+        - name: NDVI
+    - name: NDVI Trend Data
+      type: file
+      description: >-
+        A file with the observed and predicted NDVI and the interval for each time step and region of interest.
+      indicators:
+        - name: NDVI
+  license: BSD-3-Clause
+  repository: https://github.com/wildlife-dynamics/ndvi-time-series
+  documentation: https://github.com/wildlife-dynamics/ndvi-time-series#readme
+  readme: README.md
+  keywords: [ndvi, trend, vegetation, greening, earth engine]
+
+requirements:
+  - name: ecoscope-platform
+    version: ">=2.47.0, <2.48.0"
+    channel: https://repo.prefix.dev/ecoscope-workflows/
+  # Workflow-local task package (./tasks), published to the custom channel by publish.yml.
+  - name: ndvi-trend-tasks
+    version: "==0.1.0rc1"
+    channel: https://repo.prefix.dev/ecoscope-workflows-custom/
+  # ecoscope-platform already declares this exact pydeck dependency. It is re-stated
+  # here as a workaround for a known issue, as in the ndvi workflow:
+  # https://github.com/wildlife-dynamics/wt/issues/167#issuecomment-4451993697
+  - name: pydeck
+    version: 0.9.2
+    channel: conda-forge
+  # The GAM and GAMM models need these, pinned together as in the speed-trend workflow.
+  - name: arviz
+    version: ">=1.0.0"
+    channel: conda-forge
+  - name: arviz-plots
+    version: ">=1.0.0"
+    channel: conda-forge
+  - name: bambi
+    version: ">=0.20.0"
+    channel: conda-forge
+  - name: pymc
+    version: ">=6.0.0"
+    channel: conda-forge
+
+rjsf-overrides:
+  $defs:
+    ValueGrouper.properties.index_name.oneOf: [
+      {"const": "name", "title": "Region of Interest"},
+    ]
+  properties:
+    groupers.properties.groupers.items.anyOf: [
+      {"$ref": "#/$defs/ValueGrouper"},
+    ]
+    groupers.properties.groupers.default: [
+      {"index_name": "name"},
+    ]
+    time_range.title: "Period"
+    time_range.description: "The period to fit the trend over. Use whole calendar years: a trend that starts or ends part-way through a year is tilted by the season. The change map needs at least three complete years. MODIS NDVI starts in 2002 (MYD13A1) and 2000 (MCD43A4)."
+    time_range.properties.since.default: "2003-01-01T00:00:00.000Z"
+    trend_settings.title: "NDVI and Series"
+    roi.properties.spatial_features_group_name.title: "Spatial Features Group"
+    roi.properties.spatial_features_group_name.description: "Name of the spatial features group in EarthRanger whose polygons define the regions of interest."
+    roi.properties.spatial_features_group_name.ecoscope:transform:
+      - transformer: EarthRangerEnumResolver
+        transformer_kws:
+          type: spatial_feature_group
+          depends_on: properties.er_client_name.properties.data_source.properties.name
+    persist_trend_data.properties.filetypes.default: ["csv"]
+    persist_trend_data.properties.filetypes.items.enum: ["csv", "parquet"]
+    NDVI Change Map.properties.ndvi_trend_tile.properties.opacity.default: 0.7
+    NDVI Change Map.properties.base_maps.properties.base_maps.title: "Map Base Layers"
+    NDVI Change Map.properties.base_maps.properties.base_maps.default: [
+      {"url": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}", "opacity": 1, "max_zoom": 20},
+    ]
+    # wt-compiler 0.12 surfaces the task's Field title "Trend Model"; keep the short label.
+    Trend Model.properties.trend_model.properties.model.title: "Model"
+  uiSchema:
+    NDVI Change Map.base_maps.base_maps.items.ui:options.label: false
+    # Hide each model's repeated fieldset title, and the fixed `model` field that only repeats the dropdown.
+    # Positional, in the platform's TrendModel union order: Linear, GAM, GAMM (same as speed-trend).
+    Trend Model.trend_model.model.oneOf:
+      - ui:options:
+          label: false
+        model:
+          ui:widget: hidden
+        intercept_settings:
+          ui:options:
+            label: false
+      - ui:options:
+          label: false
+        model:
+          ui:widget: hidden
+        family_settings:
+          ui:options:
+            label: false
+        spline_settings:
+          ui:options:
+            label: false
+        mcmc_settings:
+          ui:options:
+            label: false
+      - ui:options:
+          label: false
+        model:
+          ui:widget: hidden
+        family_settings:
+          ui:options:
+            label: false
+        spline_settings:
+          ui:options:
+            label: false
+        mcmc_settings:
+          ui:options:
+            label: false
+
+task-instance-defaults:
+  skipif:
+    conditions:
+      - any_is_empty_df
+      - any_dependency_skipped
+
 workflow:
-  - name:  # Display name used for the configuration form UI
-    description:  # Description used for the configuration form
-    id:  # Unique task identifier (snake_case)
-    task:  # Function name from task library
+  - name: Set Workflow Details
+    id: workflow_details
+    task: set_workflow_details
+  - name: Select Google Earth Engine Data Source
+    id: gee_client
+    task: set_gee_connection
+  - name: Select EarthRanger Data Source
+    id: er_client_name
+    task: set_er_connection
+  - name: Period
+    id: time_range
+    task: set_time_range
+    partial:
+      time_format: "%d %b %Y %H:%M:%S %Z"
+  - name: NDVI and Series
+    id: trend_settings
+    task: set_trend_settings
+  - name: Set Groupers
+    id: groupers
+    task: set_groupers
+  - name: Load Region of Interest
+    id: roi
+    task: get_spatial_features_group
+    partial:
+      client: ${{ workflow.er_client_name.return }}
+  - name: Split ROIs by Group
+    id: split_roi_groups
+    task: split_groups
+    partial:
+      df: ${{ workflow.roi.return }}
+      groupers: ${{ workflow.groupers.return }}
+  - name: Get NDVI Series
+    id: ndvi_series
+    task: get_ndvi_series
+    partial:
+      client: ${{ workflow.gee_client.return }}
+      time_range: ${{ workflow.time_range.return }}
+      settings: ${{ workflow.trend_settings.return }}
+      scale: 500.0
+    mapvalues:
+      argnames: roi
+      argvalues: ${{ workflow.split_roi_groups.return }}
+  - name: Aggregate NDVI Series
+    id: ndvi_aggregated
+    task: aggregate_ndvi_series
+    partial:
+      settings: ${{ workflow.trend_settings.return }}
+    mapvalues:
+      argnames: df
+      argvalues: ${{ workflow.ndvi_series.return }}
+
+  - title: Trend Model
+    type: task-group
+    description: Choose the model fitted through the NDVI series.
+    tasks:
+      - name: ""
+        id: trend_model
+        task: set_trend_model
+
+  # Linear and GAM fit each region on its own. GAMM fits once across every region (a random effect needs
+  # several regions in one fit), so it has its own combined branch. is_gamm_trend_model and
+  # is_not_gamm_trend_model make exactly one of the two branches run. Their predictions are merged back
+  # to one table per region, so everything after it does not know which branch ran. This is the pattern the
+  # speed-trend workflow uses.
+  - name: Fit Trend Model
+    id: trend_fit
+    task: fit_trend_model
+    skipif:
+      conditions:
+        - any_is_empty_df
+        - any_dependency_skipped
+        - is_gamm_trend_model
+    partial:
+      time_column: time
+      value_column: value
+      model: ${{ workflow.trend_model.return }}
+    mapvalues:
+      argnames: dataframe
+      argvalues: ${{ workflow.ndvi_aggregated.return }}
+  - name: Predict Trend
+    id: trend_predictions
+    task: predict_trend_model
+    partial:
+      time_column: time
+      value_column: value
+      time_values: null
+      include_ci: true
+    mapvalues:
+      argnames: model_params
+      argvalues: ${{ workflow.trend_fit.return }}
+  - name: Combine Regions for GAMM
+    id: ndvi_combined
+    task: concat_dataframes
+    partial:
+      dfs: ${{ workflow.ndvi_aggregated.return }}
+      ensure_columns: ["time", "value", "name"]
+      reset_index: true
+  - name: Fit Trend Model Across Regions
+    id: trend_fit_combined
+    task: fit_trend_model
+    skipif:
+      conditions:
+        - any_is_empty_df
+        - any_dependency_skipped
+        - is_not_gamm_trend_model
+    partial:
+      dataframe: ${{ workflow.ndvi_combined.return }}
+      time_column: time
+      value_column: value
+      model: ${{ workflow.trend_model.return }}
+  - name: Predict Trend Across Regions
+    id: trend_predictions_gamm
+    task: predict_trend_model
+    partial:
+      model_params: ${{ workflow.trend_fit_combined.return }}
+      time_column: time
+      value_column: value
+      time_values: null
+      include_ci: true
+    mapvalues:
+      argnames: dataframe
+      argvalues: ${{ workflow.ndvi_aggregated.return }}
+  - name: Merge Trend Predictions
+    id: trend_predictions_merged
+    task: groupbykey_passthrough_skip
+    partial:
+      iterables:
+        - ${{ workflow.trend_predictions.return }}
+        - ${{ workflow.trend_predictions_gamm.return }}
+  - name: Combine Trend Predictions
+    id: trend_predictions_final
+    task: concat_dataframes
+    partial:
+      ensure_columns: []
+      reset_index: true
+    mapvalues:
+      argnames: dfs
+      argvalues: ${{ workflow.trend_predictions_merged.return }}
+  - name: Persist Trend Predictions
+    id: persist_trend_data
+    task: persist_df_wrapper
+    skipif:
+      conditions:
+        - never
+    partial:
+      root_path: ${{ env.ECOSCOPE_WORKFLOWS_RESULTS }}
+      sanitize: true
+      filename_prefix: ndvi_trend_predictions
+      columns: []
+    mapvalues:
+      argnames: df
+      argvalues: ${{ workflow.trend_predictions_final.return }}
+
+  # Chart
+  - name: Draw NDVI Trend Chart
+    id: draw_trend
+    task: draw_ndvi_trend_chart
+    partial:
+      model: ${{ workflow.trend_model.return }}
+      settings: ${{ workflow.trend_settings.return }}
+      time_range: ${{ workflow.time_range.return }}
+      output_type: html
+      title: "NDVI Long-term Trend"
+      y_axis_title: "NDVI"
+    mapvalues:
+      argnames: dataframe
+      argvalues: ${{ workflow.trend_predictions_final.return }}
+  - name: Persist NDVI Trend Chart as Text
+    id: persist_trend_chart
+    task: persist_text
+    partial:
+      root_path: ${{ env.ECOSCOPE_WORKFLOWS_RESULTS }}
+    mapvalues:
+      argnames: text
+      argvalues: ${{ workflow.draw_trend.return }}
+  - name: Create NDVI Trend Chart Widget
+    id: trend_chart_widget
+    task: create_plot_widget_single_view
+    skipif:
+      conditions:
+        - never
+    partial:
+      title: "NDVI Long-term Trend"
+    map:
+      argnames: [view, data]
+      argvalues: ${{ workflow.persist_trend_chart.return }}
+  - name: Merge NDVI Trend Chart Widget Views
+    id: grouped_trend_widget
+    task: merge_widget_views
+    skipif:
+      conditions:
+        - never
+    partial:
+      widgets: ${{ workflow.trend_chart_widget.return }}
+
+  # Summary table
+  - name: Combine Series and Predictions
+    id: summary_inputs
+    task: groupbykey
+    partial:
+      iterables:
+        - ${{ workflow.ndvi_aggregated.return }}
+        - ${{ workflow.trend_predictions_final.return }}
+  - name: Summarize NDVI Trend
+    id: trend_summary
+    task: summarize_ndvi_trend
+    partial:
+      model: ${{ workflow.trend_model.return }}
+      settings: ${{ workflow.trend_settings.return }}
+    mapvalues:
+      argnames: inputs
+      argvalues: ${{ workflow.summary_inputs.return }}
+  - name: Persist NDVI Trend Summary
+    id: persist_trend_summary
+    task: persist_df_wrapper
+    skipif:
+      conditions:
+        - never
+    partial:
+      root_path: ${{ env.ECOSCOPE_WORKFLOWS_RESULTS }}
+      sanitize: true
+      filename_prefix: ndvi_trend_summary
+      filetypes: ["csv"]
+      columns: []
+    mapvalues:
+      argnames: df
+      argvalues: ${{ workflow.trend_summary.return }}
+  - name: Draw NDVI Trend Summary Table
+    id: trend_summary_table
+    task: draw_table
+    partial:
+      columns: null
+      table_config:
+        enable_sorting: true
+        enable_filtering: false
+        enable_download: true
+        hide_header: false
+    mapvalues:
+      argnames: dataframe
+      argvalues: ${{ workflow.trend_summary.return }}
+  - name: Persist NDVI Trend Summary Table
+    id: persist_trend_summary_table
+    task: persist_text
+    partial:
+      root_path: ${{ env.ECOSCOPE_WORKFLOWS_RESULTS }}
+    mapvalues:
+      argnames: text
+      argvalues: ${{ workflow.trend_summary_table.return }}
+  - name: Create NDVI Trend Summary Widget
+    id: trend_summary_widget
+    task: create_plot_widget_single_view
+    skipif:
+      conditions:
+        - never
+    partial:
+      title: "NDVI Trend Summary"
+    map:
+      argnames: [view, data]
+      argvalues: ${{ workflow.persist_trend_summary_table.return }}
+  - name: Merge NDVI Trend Summary Widget Views
+    id: grouped_summary_widget
+    task: merge_widget_views
+    skipif:
+      conditions:
+        - never
+    partial:
+      widgets: ${{ workflow.trend_summary_widget.return }}
+
+  # Change map
+  - title: NDVI Change Map
+    type: task-group
+    description: >-
+      Configure the NDVI change map base layers and overlay settings. The map uses the complete calendar years
+      inside the period.
+    tasks:
+      - name: ""
+        id: ndvi_trend_tile
+        task: create_ndvi_trend_tile
+        partial:
+          client: ${{ workflow.gee_client.return }}
+          time_range: ${{ workflow.time_range.return }}
+          settings: ${{ workflow.trend_settings.return }}
+          scale: 500
+          palette: null
+        mapvalues:
+          argnames: roi
+          argvalues: ${{ workflow.split_roi_groups.return }}
+      - name: ""
+        id: base_maps
+        task: set_base_maps
+  - name: Export NDVI Change GeoTIFF
+    id: ndvi_trend_geotiff
+    task: export_ndvi_trend_geotiff
+    partial:
+      client: ${{ workflow.gee_client.return }}
+      time_range: ${{ workflow.time_range.return }}
+      settings: ${{ workflow.trend_settings.return }}
+      scale: 500
+      root_path: ${{ env.ECOSCOPE_WORKFLOWS_RESULTS }}
+      filename_prefix: ndvi_trend_change
+    mapvalues:
+      argnames: roi
+      argvalues: ${{ workflow.split_roi_groups.return }}
+  # EarthRanger spatial features carry no CRS guarantee and the pydeck data_url
+  # path does no reprojection, so pin the ROI to EPSG:4326 before persisting.
+  - name: Convert ROI CRS
+    id: roi_crs
+    task: convert_crs
+    partial:
+      crs: "EPSG:4326"
+    mapvalues:
+      argnames: df
+      argvalues: ${{ workflow.split_roi_groups.return }}
+  - name: Persist ROI to Parquet
+    id: persist_roi_parquet
+    task: persist_geoarrow_for_pydeck
+    skipif:
+      conditions:
+        - any_is_empty_df
+        - any_dependency_skipped
+        - all_geometry_are_none
+    partial:
+      root_path: ${{ env.ECOSCOPE_WORKFLOWS_RESULTS }}
+      filename: null
+    mapvalues:
+      argnames: gdf
+      argvalues: ${{ workflow.roi_crs.return }}
+  - name: Combine ROI and Data URL
+    id: combine_roi_gdf_and_url
+    task: groupbykey
+    skipif:
+      conditions:
+        - any_keyed_iterables_are_skips
+      unpack_depth: 1
+    partial:
+      iterables:
+        - ${{ workflow.roi_crs.return }}
+        - ${{ workflow.persist_roi_parquet.return }}
+  - name: Create ROI Boundary Layer
+    id: roi_boundary_layer
+    task: create_geoarrow_polygon_layer
+    skipif:
+      conditions:
+        - any_is_empty_df
+        - any_dependency_skipped
+        - all_geometry_are_none
+    partial:
+      layer_style:
+        get_line_color: [0, 128, 0, 255]
+        get_line_width: 2
+        opacity: 1.0
+        stroked: true
+        filled: false
+        line_width_units: pixels
+      legend: null
+      zoom: false
+      tooltip_columns: null
+    mapvalues:
+      argnames: [geodataframe, data_url]
+      argvalues: ${{ workflow.combine_roi_gdf_and_url.return }}
+  - name: Merge Tile Layers
+    id: merged_tile_layers
+    task: merge_tile_layers
+    partial:
+      base_layers: ${{ workflow.base_maps.return }}
+    mapvalues:
+      argnames: overlay
+      argvalues: ${{ workflow.ndvi_trend_tile.return }}
+  - name: Combine Map Layers
+    id: trend_map_layers
+    task: groupbykey
+    partial:
+      iterables:
+        - ${{ workflow.roi_boundary_layer.return }}
+        - ${{ workflow.merged_tile_layers.return }}
+  - name: Draw NDVI Change Map
+    id: trend_map
+    task: draw_map
+    partial:
+      static: false
+      title: null
+      legend_style: null
+      max_zoom: 20
+      view_state: null
+      output_type: json
+    mapvalues:
+      argnames: [geo_layers, tile_layers]
+      argvalues: ${{ workflow.trend_map_layers.return }}
+  - name: Create NDVI Change Map Widget
+    id: trend_map_widget
+    task: create_map_v2_widget_single_view
+    skipif:
+      conditions:
+        - never
+    partial:
+      title: "NDVI Change Map"
+    map:
+      argnames: [view, data]
+      argvalues: ${{ workflow.trend_map.return }}
+  - name: Merge NDVI Change Map Widget Views
+    id: grouped_trend_map_widget
+    task: merge_widget_views
+    skipif:
+      conditions:
+        - never
+    partial:
+      widgets: ${{ workflow.trend_map_widget.return }}
+  # The dashboard map is deck.gl JSON. The Files tab gets the same map as a standalone HTML
+  # page, so the outline is drawn from the geodataframe itself: a file:// URL cannot be
+  # fetched from a page that is opened from disk.
+  - name: Create ROI Outline Layer for HTML Map
+    id: roi_html_layer
+    task: create_polygon_layer_pydeck
+    skipif:
+      conditions:
+        - any_is_empty_df
+        - any_dependency_skipped
+        - all_geometry_are_none
+    partial:
+      layer_style:
+        get_line_color: [0, 128, 0, 255]
+        get_line_width: 2
+        opacity: 1.0
+        stroked: true
+        filled: false
+        line_width_units: pixels
+      legend: null
+      data_url: null
+      zoom: false
+      tooltip_columns: null
+    mapvalues:
+      argnames: geodataframe
+      argvalues: ${{ workflow.roi_crs.return }}
+  - name: Combine HTML Map Layers
+    id: trend_html_map_layers
+    task: groupbykey
+    partial:
+      iterables:
+        - ${{ workflow.roi_html_layer.return }}
+        - ${{ workflow.merged_tile_layers.return }}
+  - name: Draw NDVI Change Map as HTML
+    id: trend_map_html
+    task: draw_map
+    partial:
+      static: false
+      title: null
+      legend_style: null
+      max_zoom: 20
+      view_state: null
+      output_type: html
+    mapvalues:
+      argnames: [geo_layers, tile_layers]
+      argvalues: ${{ workflow.trend_html_map_layers.return }}
+  - name: Persist NDVI Change Map as Text
+    id: persist_trend_map
+    task: persist_text
+    partial:
+      root_path: ${{ env.ECOSCOPE_WORKFLOWS_RESULTS }}
+    mapvalues:
+      argnames: text
+      argvalues: ${{ workflow.trend_map_html.return }}
+
+  # Files tab
+  - name: Combine Result Files
+    id: trend_file_paths
+    task: groupbykey
+    partial:
+      iterables:
+        - ${{ workflow.persist_trend_data.return }}
+        - ${{ workflow.persist_trend_summary.return }}
+        - ${{ workflow.persist_trend_chart.return }}
+        - ${{ workflow.persist_trend_map.return }}
+        - ${{ workflow.ndvi_trend_geotiff.return }}
+  - name: Collect Result Files
+    id: collect_files
+    task: collect_result_files
+    skipif:
+      conditions:
+        - never
+    mapvalues:
+      argnames: paths
+      argvalues: ${{ workflow.trend_file_paths.return }}
+  - name: Create NDVI File View
+    id: trend_files
+    task: create_files_single_view
+    skipif:
+      conditions:
+        - never
+    map:
+      argnames: [view, files]
+      argvalues: ${{ workflow.collect_files.return }}
+  - name: Merge NDVI File Views
+    id: grouped_trend_files
+    task: merge_file_views
+    skipif:
+      conditions:
+        - never
+    partial:
+      files: ${{ workflow.trend_files.return }}
+  - name: Create a Dashboard
+    id: trend_dashboard
+    task: gather_dashboard
+    skipif:
+      conditions:
+        - never
+    partial:
+      details: ${{ workflow.workflow_details.return }}
+      widgets:
+        - ${{ workflow.grouped_trend_widget.return }}
+        - ${{ workflow.grouped_trend_map_widget.return }}
+        - ${{ workflow.grouped_summary_widget.return }}
+      groupers: ${{ workflow.groupers.return }}
+      time_range: ${{ workflow.time_range.return }}
+      files: ${{ workflow.grouped_trend_files.return }}
